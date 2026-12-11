@@ -16,6 +16,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.provider.Settings;
+import android.view.View;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.TextView;
@@ -28,12 +29,15 @@ import java.util.Map;
 
 public final class BleActivity extends ThemedActivity {
     private static final int CONNECT_PERMISSION = 81;
+    private static final int LAST_TARGET_PERMISSION = 82;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private PacketRuntime runtime;
     private PacketRateSession session;
     private BleGattClient client;
     private TextView deviceName, connection, channelName, rate, status, timer, statistics, hex, services, linkInfo;
-    private Button chooseDevice, chooseChannel, disconnect, startStop, duration, clear, export;
+    private Button chooseDevice, useLast, chooseChannel, disconnect, startStop, duration, clear, export;
+    private BleGattClient.State lastTargetCheckedState;
+    private boolean hasLastTarget;
     private IntervalChartView chart;
     private int seconds;
     private String shownServices = "";
@@ -60,6 +64,7 @@ public final class BleActivity extends ThemedActivity {
         services = findViewById(R.id.ble_services);
         linkInfo = findViewById(R.id.ble_link_info);
         chooseDevice = findViewById(R.id.ble_choose_device);
+        useLast = findViewById(R.id.ble_use_last);
         chooseChannel = findViewById(R.id.ble_choose_channel);
         disconnect = findViewById(R.id.ble_disconnect);
         startStop = findViewById(R.id.ble_start_stop);
@@ -73,10 +78,11 @@ public final class BleActivity extends ThemedActivity {
         client = runtime.bleClient;
         findViewById(R.id.overlay_button).setOnClickListener(view -> RateOverlayService.toggle(this, runtime));
         chooseDevice.setOnClickListener(view -> withOverlayPermission(this::showDevices));
+        useLast.setOnClickListener(view -> withOverlayPermission(this::useLastTarget));
         chooseChannel.setOnClickListener(view -> showChannels());
         disconnect.setOnClickListener(view -> runtime.disconnect("已断开"));
         startStop.setOnClickListener(view -> {
-            if (session.isRecording()) runtime.pauseRecording();
+            if (session.isRecording() || client.state().reconnecting) runtime.pauseRecording();
             else runtime.startOrResume();
         });
         clear.setOnClickListener(view -> {
@@ -151,6 +157,37 @@ public final class BleActivity extends ThemedActivity {
         return Build.VERSION.SDK_INT < 31 || checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED;
     }
 
+    @SuppressLint("MissingPermission")
+    private void useLastTarget() {
+        if (!hasConnectPermission()) {
+            requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT}, LAST_TARGET_PERMISSION);
+            return;
+        }
+        BleLastTarget last = BleLastTarget.read(this);
+        if (last == null) { toast("请先选择手柄和接收通道"); return; }
+        BluetoothManager manager = getSystemService(BluetoothManager.class);
+        BluetoothAdapter adapter = manager == null ? null : manager.getAdapter();
+        try {
+            if (adapter == null || !adapter.isEnabled()) { toast("请先打开蓝牙"); return; }
+            BluetoothDevice device = adapter.getRemoteDevice(last.address);
+            Runnable connect = () -> {
+                BleGattClient.State state = client.state();
+                if (state.connected || state.busy || state.reconnecting) return;
+                runtime.armAutoStart();
+                client.connectRemembered(device, last.identity);
+            };
+            if (runtime.data().count == 0) connect.run();
+            else new AlertDialog.Builder(this).setTitle("用上次手柄开始新一轮？")
+                    .setMessage("新一轮会清空当前记录。需要保留时，请先导出。")
+                    .setPositiveButton("开始新一轮", (dialog, which) -> connect.run())
+                    .setNegativeButton("取消", null).show();
+        } catch (SecurityException denied) {
+            toast("请在系统应用权限中允许“附近设备”");
+        } catch (IllegalArgumentException | IllegalStateException unavailable) {
+            toast("上次的手柄不可用，请重新选择设备");
+        }
+    }
+
     @SuppressLint("MissingPermission") // Guarded by runtime check, with revocation caught below.
     private void showDevices() {
         if (!hasConnectPermission()) {
@@ -195,8 +232,10 @@ public final class BleActivity extends ThemedActivity {
 
     @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (requestCode == CONNECT_PERMISSION) {
-            if (hasConnectPermission()) showDevices();
+        if (requestCode == CONNECT_PERMISSION || requestCode == LAST_TARGET_PERMISSION) {
+            if (hasConnectPermission()) {
+                if (requestCode == LAST_TARGET_PERMISSION) useLastTarget(); else showDevices();
+            }
             else toast("需要附近设备连接权限，才能列出设备并读取 BLE 服务");
         }
     }
@@ -209,10 +248,13 @@ public final class BleActivity extends ThemedActivity {
         for (int i = 0; i < labels.length; i++) labels[i] = choices.get(i).label;
         new AlertDialog.Builder(this).setTitle("选择数据通道 · 切换会清空本轮")
                 .setItems(labels, (dialog, which) -> withOverlayPermission(() -> {
-                    String key = choices.get(which).key;
+                    BleGattClient.Channel choice = choices.get(which);
                     BleGattClient.State current = client.state();
-                    if (current.ready && current.selected != null && current.selected.key.equals(key)) RateOverlayService.open(this, runtime, true);
-                    else { runtime.armAutoStart(); client.select(key); }
+                    if (!current.connected || current.busy || !current.channels.contains(choice)) {
+                        toast("连接或通道已变化，请重新选择"); return;
+                    }
+                    if (current.ready && current.selected == choice) RateOverlayService.open(this, runtime, true);
+                    else { runtime.armAutoStart(); client.select(choice); }
                 })).show();
     }
 
@@ -226,13 +268,14 @@ public final class BleActivity extends ThemedActivity {
         ReportCountingDialog.render(this, data, R.id.ble_report_counting, R.id.ble_reports, transport.ready && !transport.busy);
         deviceName.setText(transport.deviceName);
         connection.setText(transport.status);
-        channelName.setText(transport.selected == null ? "尚未选择接收通道" : transport.selected.label);
-        rate.setText(data.hz < 0 ? "—" : Integer.toString(data.hz));
+        channelName.setText(transport.reconnecting ? "等待恢复原接收通道"
+                : transport.selected == null ? "尚未选择接收通道" : transport.selected.label);
+        rate.setText(transport.reconnecting || data.hz < 0 ? "—" : Integer.toString(data.hz));
         String message = data.reason;
         if (data.recording && data.count == 0) message = "等待数据";
         else if (data.recording && now - data.previewTime > RateStatistics.SECOND_NS) message = "暂无新数据";
         else if (data.recording && data.elapsedNs < RateStatistics.SECOND_NS) message = "记录中";
-        status.setText(message);
+        status.setText(transport.reconnecting ? "等待原手柄重连" : message);
         timer.setText(String.format(Locale.US, "%s · %.1f 秒 · %,d 次接收", data.recording ? "记录中" : session.isPaused() ? "已暂停" : "已停止", data.elapsedNs / 1e9, data.count));
         statistics.setText(getString(R.string.ble_stats, number(data.averageHz), number(data.meanMs), number(data.minMs),
                 number(data.maxMs), number(data.window.p95Ms), number(data.window.jitterMs), data.count, data.bytes, data.equalTimes, data.backwards));
@@ -251,10 +294,16 @@ public final class BleActivity extends ThemedActivity {
         findViewById(R.id.ble_refresh_info).setEnabled(canReadInfo);
         findViewById(R.id.ble_mtu).setEnabled(canReadInfo);
         chooseDevice.setEnabled(!data.recording);
+        boolean idle = !transport.connected && !transport.busy && !transport.reconnecting;
+        if (lastTargetCheckedState != transport) {
+            if (idle) hasLastTarget = BleLastTarget.read(this) != null;
+            lastTargetCheckedState = transport;
+        }
+        useLast.setVisibility(idle && hasLastTarget ? View.VISIBLE : View.GONE);
         chooseChannel.setEnabled(transport.connected && !transport.busy && !data.recording && !transport.channels.isEmpty());
-        disconnect.setEnabled((transport.connected || transport.busy));
-        startStop.setEnabled((data.recording || (transport.ready && !transport.busy)));
-        startStop.setText(data.recording ? "暂停" : session.isPaused() ? "继续" : data.count > 0 ? "重新开始" : "开始");
+        disconnect.setEnabled(transport.connected || transport.busy || transport.reconnecting);
+        startStop.setEnabled(data.recording || transport.reconnecting || (transport.ready && !transport.busy));
+        startStop.setText(transport.reconnecting ? "取消重连" : data.recording ? "暂停" : session.isPaused() ? "继续" : data.count > 0 ? "重新开始" : "开始");
         duration.setEnabled(!data.recording && !session.isPaused());
         duration.setText(seconds == 0 ? "时长：手动" : "时长：" + seconds + " 秒");
         clear.setEnabled(true);

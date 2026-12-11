@@ -42,7 +42,7 @@ public class PacketCsvWriterTest {
         Map<String, String> values = new LinkedHashMap<>();
         values.put("att_mtu_bytes", ""); values.put("att_mtu_status", "not_reported");
         values.put("connection_interval_ms", "");
-        values.put("connection_parameters_status", "unavailable_public_api_sdk35");
+        values.put("connection_parameters_status", "not_reported");
         session.start(0, 0, "device", "channel", "test", new ConnectionMetadata(0, values));
         session.accept(0, new byte[]{0}); session.accept(8_000_000, new byte[]{1}); session.stop("done", 9_000_000);
         session.updateConnection(new ConnectionMetadata(10_000_000, Map.of("att_mtu_bytes", "517")));
@@ -51,7 +51,55 @@ public class PacketCsvWriterTest {
         String csv = writer.toString();
         assertTrue(csv.contains("\"蓝牙连接间隔_毫秒\",\"\"\r\n"));
         assertTrue(csv.contains("\"ATT MTU状态\",\"未上报\"\r\n"));
+        assertTrue(csv.contains("\"连接参数获取状态\",\"未获取（系统尚未回调）\"\r\n"));
         assertFalse(csv.contains("517")); // Disconnect/new observations cannot relabel finished data.
+    }
+
+    @Test public void connectionCallbackValuesAndFailuresKeepTheirOwnCsvSnapshots() throws Exception {
+        PacketRateSession session = new PacketRateSession();
+        BleConnectionParameters parameters = new BleConnectionParameters();
+        session.start(100, 0, "device", "channel", "test", parameterSnapshot(parameters, 90));
+        session.accept(110, new byte[]{1});
+        parameters.onCallback(9, 4, 200, 0, 120); // 11.25 ms, 4 events, 2000 ms.
+        session.updateConnection(parameterSnapshot(parameters, 125));
+        session.accept(130, new byte[]{2});
+        parameters.onCallback(24, 0, 300, 133, 140); // Failure must not replace confirmed values.
+        session.updateConnection(parameterSnapshot(parameters, 145));
+        session.accept(150, new byte[]{3});
+        session.stop("done", 160);
+        PacketRateSession.ExportData frozen = session.export();
+        parameters.reset();
+        parameters.onCallback(3200, 0, 3200, 0, 170);
+        session.updateConnection(parameterSnapshot(parameters, 175));
+        assertArrayEquals(new int[]{0, 1, 2}, frozen.connectionIds);
+        assertEquals("", frozen.connections.get(0).values.get("connection_interval_ms"));
+        assertEquals("11.25", frozen.connections.get(1).values.get("connection_interval_ms"));
+        assertEquals("11.25", frozen.connections.get(2).values.get("connection_interval_ms"));
+        StringWriter writer = new StringWriter();
+        PacketCsvWriter.write(writer, frozen, "ble", 35, "phone");
+        String csv = writer.toString();
+        assertTrue(csv.contains("# 蓝牙连接信息,0,90,\"连接参数确认来源\",\"\"\r\n"));
+        assertTrue(csv.contains("# 蓝牙连接信息,1,125,\"连接参数确认来源\",\"onConnectionUpdated\"\r\n"));
+        assertTrue(csv.contains("# 蓝牙连接信息,1,125,\"外设延迟_连接事件数\",\"4\"\r\n"));
+        assertTrue(csv.contains("# 蓝牙连接信息,1,125,\"链路监督超时_毫秒\",\"2000\"\r\n"));
+        assertTrue(csv.contains("# 蓝牙连接信息,2,145,\"连接参数获取状态\",\"回调失败（状态码 133）\"\r\n"));
+        assertTrue(csv.contains("# 蓝牙连接信息,2,145,\"连接参数确认时间戳_elapsedRealtime_纳秒\",\"120\"\r\n"));
+        assertTrue(csv.contains("# 蓝牙连接信息,2,145,\"连接参数最近回调状态码\",\"133\"\r\n"));
+        assertTrue(csv.contains("# 蓝牙连接信息,2,145,\"连接参数最近回调时间戳_elapsedRealtime_纳秒\",\"140\"\r\n"));
+        assertTrue(csv.contains("# 蓝牙连接信息,2,145,\"LL发送最大长度_字节\",\"\"\r\n"));
+        assertTrue(csv.contains("# 蓝牙连接信息,2,145,\"LL长度获取状态\",\"系统GATT回调未提供\"\r\n"));
+        assertTrue(csv.contains("1,110,0.000000,,1,\"01\",0\r\n"));
+        assertTrue(csv.contains("2,130,0.000020,0.000020,1,\"02\",1\r\n"));
+        assertTrue(csv.contains("3,150,0.000040,0.000020,1,\"03\",2\r\n"));
+        assertFalse(csv.contains("4000.00"));
+    }
+
+    private static ConnectionMetadata parameterSnapshot(BleConnectionParameters parameters, long now) {
+        Map<String, String> values = new LinkedHashMap<>();
+        parameters.writeTo(values);
+        values.put("ll_tx_max_octets", ""); values.put("ll_rx_max_octets", "");
+        values.put("ll_length_status", "unavailable_gatt_callback");
+        return new ConnectionMetadata(now, values);
     }
 
     @Test public void connectionHistoryStopsAtItsBoundAndClearDropsOldMetadata() throws Exception {

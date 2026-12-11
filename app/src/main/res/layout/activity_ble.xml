@@ -7,6 +7,7 @@
         <Button android:id="@+id/overlay_button" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:text="@string/overlay_button" />
         <com.gamepad.rate.CollapsibleCard style="@style/Card" android:tag="activity_ble.xml_0|设备与通道">
             <TextView android:id="@+id/ble_connection" style="@style/Caption" android:layout_marginTop="8dp" />
+            <Button android:id="@+id/ble_use_last" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:text="@string/ble_use_last" android:visibility="gone" />
             <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
                 <Button android:id="@+id/ble_choose_device" style="@style/ActionButton" android:text="@string/ble_device" />
                 <Button android:id="@+id/ble_settings" style="@style/ActionButton" android:text="@string/ble_manage_pairing" />

@@ -1,10 +1,44 @@
 package com.gamepad.rate;
 
+import java.util.Collections;
 import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class PacketRateSessionTest {
     private static final byte[] REPORT = {1, 2, 3, 4};
+
+    @Test public void reconnectedChannelKeepsOriginalPacketsWithTheirOwnConnectionMetadata() {
+        PacketRateSession session = new PacketRateSession();
+        assertTrue(session.configureReports(ReportFormat.fixed(4, "01"), session.generation()));
+        byte[] firstHalf = {1, 2};
+        byte[] secondHalf = {3, 4};
+        ConnectionMetadata initial = new ConnectionMetadata(0, Collections.singletonMap("att_mtu_bytes", "185"));
+        ConnectionMetadata reconnected = new ConnectionMetadata(10_000_000_000L,
+                Collections.singletonMap("att_mtu_bytes", "247"));
+        session.start(0, 0, "gamepad", "notify", "test", initial);
+        session.accept(0, REPORT);
+        session.accept(8_000_000, firstHalf);
+        session.pause(10_000_000);
+        session.updateConnection(reconnected);
+        assertTrue(session.resume(10_010_000_000L));
+        session.accept(10_010_000_000L, secondHalf);
+        session.accept(10_018_000_000L, REPORT);
+        session.stop("done", 10_020_000_000L);
+
+        PacketRateSession.ExportData export = session.export();
+        assertArrayEquals(new int[]{0, 0, 1, 1}, export.connectionIds);
+        assertSame(initial, export.connections.get(0));
+        assertSame(reconnected, export.connections.get(1));
+        assertArrayEquals(new boolean[]{true, false, true, false}, export.samples.segmentStarts);
+        assertEquals(10_000_000_000L, export.pausedNs);
+        assertEquals(125.0, export.averageHz, 0.000001);
+        assertArrayEquals(new double[]{8, 8}, session.view(11_000_000_000L).intervals, 0.000001);
+        assertArrayEquals(firstHalf, export.payloads[1]);
+        assertArrayEquals(secondHalf, export.payloads[2]);
+        assertArrayEquals(new int[]{1, 1, 1, 2}, export.cumulativeReports);
+        assertEquals(2, export.discardedFragmentBytes);
+        assertEquals(0, export.splitReports);
+    }
 
     @Test public void pauseRetainsRowsAndResumeExcludesGapFromStatistics() {
         PacketRateSession session = new PacketRateSession();

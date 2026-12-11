@@ -70,6 +70,10 @@ final class CsvLabels {
             case "peripheral_latency_events": return "外设延迟_连接事件数";
             case "supervision_timeout_ms": return "链路监督超时_毫秒";
             case "connection_parameters_status": return "连接参数获取状态";
+            case "connection_parameters_source": return "连接参数确认来源";
+            case "connection_parameters_observed_ns": return "连接参数确认时间戳_elapsedRealtime_纳秒";
+            case "connection_parameters_callback_status": return "连接参数最近回调状态码";
+            case "connection_parameters_callback_observed_ns": return "连接参数最近回调时间戳_elapsedRealtime_纳秒";
             case "encryption_status": return "链路加密状态";
             case "service_uuid": return "服务UUID";
             case "service_instance": return "服务实例编号";
@@ -99,8 +103,9 @@ final class CsvLabels {
             case "phy_status":
             case "rssi_status":
             case "ll_length_status":
-            case "connection_parameters_status":
             case "encryption_status": return status(value);
+            case "connection_parameters_status":
+                return value.equals("not_reported") ? "未获取（系统尚未回调）" : status(value);
             case "scope": return value.equals("this_app_gatt_connection") ? "本App的GATT连接" : value;
             case "device_type":
                 switch (value) {
@@ -172,6 +177,7 @@ final class CsvLabels {
             case "timeout": return "超时";
             case "invalid_callback_value": return "回调值无效";
             case "unavailable_public_api_sdk35": return "当前SDK35公开接口不可获取";
+            case "unavailable_gatt_callback": return "系统GATT回调未提供";
             case "unknown_bond_state_is_not_encryption_state": return "未知（配对状态不代表链路加密状态）";
             default:
                 String prefix = "callback_failed_";

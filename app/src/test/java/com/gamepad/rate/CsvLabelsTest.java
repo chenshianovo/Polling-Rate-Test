@@ -14,7 +14,9 @@ public class CsvLabelsTest {
                 "phy_tx", "phy_rx", "phy_status", "phy_source", "phy_observed_ns", "rssi_dbm",
                 "rssi_status", "rssi_source", "rssi_observed_ns", "ll_tx_max_octets", "ll_rx_max_octets",
                 "ll_length_status", "connection_interval_ms", "peripheral_latency_events",
-                "supervision_timeout_ms", "connection_parameters_status", "encryption_status",
+                "supervision_timeout_ms", "connection_parameters_status", "connection_parameters_source",
+                "connection_parameters_observed_ns", "connection_parameters_callback_status",
+                "connection_parameters_callback_observed_ns", "encryption_status",
                 "service_uuid", "service_instance", "characteristic_uuid", "characteristic_instance",
                 "characteristic_properties", "subscription"
         };
@@ -50,5 +52,9 @@ public class CsvLabelsTest {
         assertEquals("当前SDK35公开接口不可获取", CsvLabels.value("ll_length_status", "unavailable_public_api_sdk35"));
         assertEquals("onMtuChanged", CsvLabels.value("att_mtu_source", "onMtuChanged"));
         assertEquals("onPhyUpdate", CsvLabels.value("phy_source", "onPhyUpdate"));
+        assertEquals("onConnectionUpdated", CsvLabels.value("connection_parameters_source", "onConnectionUpdated"));
+        assertEquals("未获取（系统尚未回调）", CsvLabels.value("connection_parameters_status", "not_reported"));
+        assertEquals("系统GATT回调未提供", CsvLabels.value("ll_length_status", "unavailable_gatt_callback"));
+        assertEquals("回调失败（状态码 133）", CsvLabels.value("connection_parameters_status", "callback_failed_133"));
     }
 }

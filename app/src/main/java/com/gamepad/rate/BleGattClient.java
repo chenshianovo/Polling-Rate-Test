@@ -33,6 +33,13 @@ final class BleGattClient {
     private final HandlerThread thread = new HandlerThread("ble-gatt-receiver");
     private final Handler worker;
     private BluetoothGatt gatt;
+    private BluetoothDevice target;
+    private String restoreIdentity;
+    private boolean reconnecting;
+    private long restoreCommand;
+    private int setupRetries;
+    private long retryDelayMs;
+    private Runnable retry;
     private final List<Channel> channels = new ArrayList<>();
     private Channel selected, requested;
     private BluetoothGattDescriptor pendingDescriptor;
@@ -50,6 +57,7 @@ final class BleGattClient {
     private Integer rssi;
     private String mtuStatus = "not_reported", phyStatus = "not_read", rssiStatus = "not_read";
     private String phySource = "not_observed";
+    private final BleConnectionParameters connectionParameters = new BleConnectionParameters();
     private String infoStatus = "未连接";
     private static final int INFO_NONE = 0, INFO_RSSI = 1, INFO_PHY = 2, INFO_MTU = 3;
     private int infoOperation;
@@ -76,6 +84,7 @@ final class BleGattClient {
             recordingCommand++;
             session.stop(reason, SystemClock.elapsedRealtimeNanos());
         }
+        worker.post(this::cancelStaleRecovery);
     }
 
     void pause() {
@@ -83,14 +92,24 @@ final class BleGattClient {
             recordingCommand++;
             session.pause(SystemClock.elapsedRealtimeNanos());
         }
+        worker.post(this::cancelStaleRecovery);
     }
 
     void connect(BluetoothDevice device) {
+        connectDevice(device, null);
+    }
+
+    void connectRemembered(BluetoothDevice device, String identity) {
+        connectDevice(device, identity == null ? "" : identity);
+    }
+
+    private void connectDevice(BluetoothDevice device, String identity) {
+        stop("切换设备，测试停止");
         worker.post(() -> {
             closeInternal("切换设备，测试停止");
             resetLinkInfo();
-            channels.clear();
-            selected = requested = null;
+            target = device;
+            restoreIdentity = identity;
             services = "正在连接，稍后自动发现服务";
             session.channelChanged();
             try {
@@ -102,8 +121,7 @@ final class BleGattClient {
                 status = "建立本 App 的 GATT 连接…";
                 busy = true;
                 // API 26+ supplies a worker Handler; UI redraws do not run in this callback queue.
-                gatt = device.connectGatt(context, false, callback, BluetoothDevice.TRANSPORT_LE,
-                        BluetoothDevice.PHY_LE_1M_MASK, worker);
+                gatt = openGatt(false);
                 if (gatt == null) { closeInternal("无法创建 GATT 客户端"); return; }
                 armTimeout("连接超时，请确认设备支持 BLE 且仍可连接");
                 publish();
@@ -115,22 +133,29 @@ final class BleGattClient {
         });
     }
 
-    void select(String key) {
+    private BluetoothGatt openGatt(boolean autoConnect) {
+        return target.connectGatt(context, autoConnect, callback, BluetoothDevice.TRANSPORT_LE,
+                BluetoothDevice.PHY_LE_1M_MASK, worker);
+    }
+
+    void select(Channel choice) {
         worker.post(() -> {
-            if (!connected || busy || infoOperation != INFO_NONE) return;
-            Channel found = null;
-            for (Channel channel : channels) if (channel.key.equals(key)) found = channel;
-            if (found == null || (ready && selected == found)) return;
-            session.channelChanged();
-            ready = false;
-            requested = found;
-            busy = true;
-            status = "正在订阅 " + requested.mode;
-            if (selected != null) {
-                disabling = true;
-                writeCccd(selected.characteristic.getDescriptor(CCCD), BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE);
-            } else enableRequested();
+            if (!connected || busy || reconnecting || infoOperation != INFO_NONE || !channels.contains(choice)
+                    || (ready && selected == choice)) return;
+            subscribe(choice, false);
         });
+    }
+
+    private void subscribe(Channel choice, boolean keepRecording) {
+        if (!keepRecording) session.channelChanged();
+        ready = false;
+        requested = choice;
+        busy = true;
+        status = "正在订阅 " + requested.mode;
+        if (selected != null) {
+            disabling = true;
+            writeCccd(selected.characteristic.getDescriptor(CCCD), BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE);
+        } else enableRequested();
     }
 
     void start(int seconds) {
@@ -187,10 +212,15 @@ final class BleGattClient {
         deviceName = "尚未选择 BLE 设备";
         address = simpleName = "";
         bondState = deviceType = "unknown";
+        resetMeasurements();
+    }
+
+    private void resetMeasurements() {
         connectedNs = mtuNs = phyNs = rssiNs = -1;
         mtu = txPhy = rxPhy = 0; rssi = null;
         mtuStatus = "not_reported"; phyStatus = rssiStatus = "not_read";
         phySource = "not_observed";
+        connectionParameters.reset();
         infoStatus = "等待连接";
     }
 
@@ -253,8 +283,24 @@ final class BleGattClient {
         infoStatus = message;
         boolean selectNext = selectAfterInfo;
         selectAfterInfo = false;
+        if (selectNext && connected && !busy) {
+            if (reconnecting && cancelStaleRecovery()) return;
+            if (restoreIdentity != null) {
+                Channel choice = uniqueMatch(channels, restoreIdentity);
+                if (choice != null) {
+                    subscribe(choice, reconnecting);
+                    return;
+                }
+                String reason = "原通道不存在或无法唯一识别，请重新选择接收通道";
+                restoreIdentity = null;
+                if (reconnecting) { session.stop(reason, SystemClock.elapsedRealtimeNanos()); reconnecting = false; }
+                status = reason;
+            } else if (channels.size() == 1) {
+                subscribe(channels.get(0), false);
+                return;
+            }
+        }
         publish();
-        if (selectNext && connected && !busy && channels.size() == 1) select(channels.get(0).key);
     }
 
     private void enableRequested() {
@@ -270,6 +316,8 @@ final class BleGattClient {
             writeCccd(requested.characteristic.getDescriptor(CCCD), value);
         } catch (SecurityException exception) {
             closeInternal("蓝牙连接权限已撤销");
+        } catch (IllegalStateException exception) {
+            setupFailed("系统暂时无法注册该数据通道，请重试");
         }
     }
 
@@ -299,10 +347,13 @@ final class BleGattClient {
         if (disabling) { closeInternal("旧通道关闭失败；" + message); return; }
         if (gatt != null && requested != null) {
             try { gatt.setCharacteristicNotification(requested.characteristic, false); }
-            catch (SecurityException ignored) { /* The permission may have been revoked. */ }
+            catch (SecurityException | IllegalStateException ignored) { /* The registration is already unavailable. */ }
         }
         pendingDescriptor = null;
         selected = requested = null;
+        if (reconnecting) session.stop(message, SystemClock.elapsedRealtimeNanos());
+        reconnecting = false;
+        restoreIdentity = null;
         ready = busy = false;
         status = message;
         publish();
@@ -312,7 +363,7 @@ final class BleGattClient {
         @Override public void onConnectionStateChange(BluetoothGatt source, int result, int newState) {
             if (source != gatt) return;
             if (result != BluetoothGatt.GATT_SUCCESS || newState == BluetoothProfile.STATE_DISCONNECTED) {
-                closeInternal("GATT 已断开，状态码 " + result);
+                linkLost("GATT 已断开，状态码 " + result);
                 return;
             }
             if (newState != BluetoothProfile.STATE_CONNECTED) return;
@@ -324,15 +375,16 @@ final class BleGattClient {
             status = "连接成功，正在自动发现服务与特征…";
             publish();
             try {
-                if (!source.discoverServices()) { closeInternal("服务发现请求未被接受，请重连"); return; }
+                if (!source.discoverServices()) { setupFailed("服务发现请求未被接受，请重连"); return; }
                 armTimeout("服务发现超时，请重新连接");
             } catch (SecurityException exception) { closeInternal("蓝牙连接权限已撤销"); }
+            catch (IllegalStateException exception) { setupFailed("蓝牙连接暂不可用，请重连"); }
         }
 
         @Override public void onServicesDiscovered(BluetoothGatt source, int result) {
             if (source != gatt) return;
             cancelTimeout();
-            if (result != BluetoothGatt.GATT_SUCCESS) { closeInternal("服务发现失败，状态码 " + result); return; }
+            if (result != BluetoothGatt.GATT_SUCCESS) { setupFailed("服务发现失败，状态码 " + result); return; }
             channels.clear();
             StringBuilder text = new StringBuilder();
             for (BluetoothGattService service : source.getServices()) {
@@ -366,6 +418,17 @@ final class BleGattClient {
             } else mtuStatus = result == BluetoothGatt.GATT_SUCCESS ? "invalid_callback_value" : "callback_failed_" + result;
             if (infoOperation == INFO_MTU) finishInfo(valid ? "MTU 已更新" : "MTU 协商失败，保留最后确认值");
             else publish();
+        }
+
+        // SDK 35 omits this method, so deliberately no @Override or hidden super call.
+        // Some system versions dispatch it anyway. Missing callbacks leave values unknown.
+        // Keep its exact signature in proguard-rules.pro for builds that enable shrinking.
+        public void onConnectionUpdated(BluetoothGatt source, int interval, int latency,
+                                        int supervisionTimeout, int result) {
+            if (source != gatt || !connected) return;
+            connectionParameters.onCallback(interval, latency, supervisionTimeout, result,
+                    SystemClock.elapsedRealtimeNanos());
+            publish();
         }
 
         @Override public void onReadRemoteRssi(BluetoothGatt source, int value, int result) {
@@ -406,8 +469,19 @@ final class BleGattClient {
                 requested = null;
                 busy = false;
                 ready = true;
+                if (reconnecting) {
+                    synchronized (session) {
+                        if (cancelStaleRecovery()) return;
+                        long now = SystemClock.elapsedRealtimeNanos();
+                        session.updateConnection(connectionMetadata(now));
+                        session.resume(now);
+                    }
+                    reconnecting = false;
+                }
+                restoreIdentity = null;
                 status = "已订阅 " + selected.mode + "，等待设备数据";
                 publish();
+                BleLastTarget.remember(context, state);
             }
         }
 
@@ -426,7 +500,7 @@ final class BleGattClient {
         }
 
         @Override public void onServiceChanged(BluetoothGatt source) {
-            if (source == gatt) closeInternal("设备服务表发生变化，请重新连接以重新发现");
+            if (source == gatt) linkLost("设备服务表发生变化");
         }
     };
 
@@ -438,7 +512,7 @@ final class BleGattClient {
 
     private void armTimeout(String message) {
         cancelTimeout();
-        timeout = () -> closeInternal(message);
+        timeout = () -> setupFailed(message);
         worker.postDelayed(timeout, 15_000);
     }
 
@@ -447,29 +521,109 @@ final class BleGattClient {
         timeout = null;
     }
 
-    private void closeInternal(String reason) {
+    // A link loss splits the recording into segments so offline time and unfinished reports
+    // never count toward the next connection. Only a live measurement arms recovery.
+    private void linkLost(String reason) {
+        if (!reconnecting) {
+            synchronized (session) {
+                if (!session.isRecording() || !ready || selected == null || !foreground) {
+                    closeInternal(reason);
+                    return;
+                }
+                session.pause(SystemClock.elapsedRealtimeNanos());
+                if (!session.isPaused()) { closeInternal(reason); return; } // Timed test already ended.
+                restoreCommand = recordingCommand;
+            }
+            restoreIdentity = uniqueMatch(channels, selected.identity) == null ? "" : selected.identity;
+            reconnecting = true;
+            retryDelayMs = 1000;
+            setupRetries = 0;
+        }
+        scheduleReconnect();
+    }
+
+    private void setupFailed(String reason) {
+        // One fresh service table resolves transient discovery/response failures.
+        if (reconnecting && setupRetries++ == 0) scheduleReconnect();
+        else closeInternal(reason);
+    }
+
+    private boolean cancelStaleRecovery() {
+        synchronized (session) {
+            if (!reconnecting || (restoreCommand == recordingCommand && foreground && session.isPaused())) return false;
+        }
+        closeInternal("已取消自动重连");
+        return true;
+    }
+
+    private void scheduleReconnect() {
+        releaseGatt();
+        selected = null;
+        channels.clear();
+        services = "重连后重新发现服务";
+        resetMeasurements();
+        if (cancelStaleRecovery()) return;
+        busy = true;
+        status = "等待原手柄重连";
+        publish();
+        retry = this::reconnect;
+        worker.postDelayed(retry, retryDelayMs);
+        retryDelayMs = Math.min(30_000L, retryDelayMs * 2);
+    }
+
+    private void reconnect() {
+        retry = null;
+        if (!reconnecting || cancelStaleRecovery()) return;
+        try {
+            gatt = openGatt(true);
+            if (gatt == null) { scheduleReconnect(); return; }
+            // Renew an abandoned GATT registration after a controller restart.
+            timeout = this::scheduleReconnect;
+            worker.postDelayed(timeout, 60_000);
+        } catch (SecurityException denied) {
+            closeInternal("蓝牙连接权限不可用，请重新授权");
+        } catch (IllegalStateException adapterUnavailable) {
+            scheduleReconnect();
+        } catch (IllegalArgumentException invalidDevice) {
+            closeInternal("原设备无法连接，请重新选择");
+        }
+    }
+
+    private void releaseGatt() {
+        if (retry != null) worker.removeCallbacks(retry);
+        retry = null;
         cancelTimeout();
         cancelInfoTimeout();
         infoOperation = INFO_NONE; selectAfterInfo = false;
-        session.stop(reason, SystemClock.elapsedRealtimeNanos());
         BluetoothGatt old = gatt;
         gatt = null; // Invalidate stale callbacks before closing the old client.
         connected = busy = ready = disabling = false;
         pendingDescriptor = null;
         requested = null;
         if (old != null) {
-            try { old.disconnect(); } catch (SecurityException ignored) { }
-            try { old.close(); } catch (SecurityException ignored) { }
+            try { old.disconnect(); } catch (SecurityException | IllegalStateException ignored) { }
+            try { old.close(); } catch (SecurityException | IllegalStateException ignored) { }
         }
+    }
+
+    private void closeInternal(String reason) {
+        releaseGatt();
+        reconnecting = false;
+        restoreIdentity = null;
+        target = null;
+        selected = null;
+        channels.clear();
+        services = "已断开，连接后重新发现";
+        session.stop(reason, SystemClock.elapsedRealtimeNanos());
         status = reason;
         infoStatus = "连接已关闭；以下为最后确认值";
         publish();
     }
 
     private void publish() {
-        session.updateConnection(connectionMetadata(SystemClock.elapsedRealtimeNanos()));
+        if (!reconnecting) session.updateConnection(connectionMetadata(SystemClock.elapsedRealtimeNanos()));
         state = new State(deviceName, status, services, connectionDetails(), address, connected,
-                busy || infoOperation != INFO_NONE, ready, selected,
+                busy || infoOperation != INFO_NONE || reconnecting, ready, reconnecting, selected,
                 Collections.unmodifiableList(new ArrayList<>(channels)));
     }
 
@@ -492,8 +646,18 @@ final class BleGattClient {
                 + "\nATT MTU：" + (mtu == 0 ? "未上报" : mtu + " 字节（回调确认）")
                 + "\nPHY TX / RX：" + phy(txPhy) + " / " + phy(rxPhy)
                 + "\nRSSI：" + (rssi == null ? "未读取" : rssi + " dBm（最近读取）")
-                + "\nLL 长度 / 连接间隔 / 延迟 / 监督超时：当前接口不可获取"
+                + "\n" + connectionParametersDetails()
+                + "\nLL TX / RX 长度：系统 GATT 回调未提供"
                 + "\n" + infoStatus;
+    }
+
+    private String connectionParametersDetails() {
+        String result = "连接参数：" + CsvLabels.value("connection_parameters_status", connectionParameters.status());
+        if (!connectionParameters.hasValue()) return result;
+        if (!connectionParameters.status().equals("confirmed_callback")) result += "（保留最近确认值）";
+        return result + "\n连接间隔：" + connectionParameters.intervalMs() + " ms"
+                + " · 外设延迟：" + connectionParameters.latencyEvents() + " 个事件"
+                + "\n监督超时：" + connectionParameters.supervisionTimeoutMs() + " ms";
     }
 
     private ConnectionMetadata connectionMetadata(long now) {
@@ -510,9 +674,9 @@ final class BleGattClient {
         values.put("phy_status", phyStatus); values.put("phy_source", phySource); values.put("phy_observed_ns", stamp(phyNs));
         values.put("rssi_dbm", rssi == null ? "" : rssi.toString()); values.put("rssi_status", rssiStatus);
         values.put("rssi_source", "onReadRemoteRssi"); values.put("rssi_observed_ns", stamp(rssiNs));
-        values.put("ll_tx_max_octets", ""); values.put("ll_rx_max_octets", ""); values.put("ll_length_status", "unavailable_public_api_sdk35");
-        values.put("connection_interval_ms", ""); values.put("peripheral_latency_events", ""); values.put("supervision_timeout_ms", "");
-        values.put("connection_parameters_status", "unavailable_public_api_sdk35");
+        values.put("ll_tx_max_octets", ""); values.put("ll_rx_max_octets", "");
+        values.put("ll_length_status", "unavailable_gatt_callback");
+        connectionParameters.writeTo(values);
         values.put("encryption_status", "unknown_bond_state_is_not_encryption_state");
         values.put("service_uuid", selected == null ? "" : selected.characteristic.getService().getUuid().toString());
         values.put("service_instance", selected == null ? "" : Integer.toString(selected.characteristic.getService().getInstanceId()));
@@ -542,8 +706,18 @@ final class BleGattClient {
         return text.length() == 0 ? "无常见读写/通知属性" : text.toString().trim();
     }
 
+    private static Channel uniqueMatch(List<Channel> candidates, String identity) {
+        Channel match = null;
+        for (Channel candidate : candidates) {
+            if (!candidate.identity.equals(identity)) continue;
+            if (match != null) return null;
+            match = candidate;
+        }
+        return match;
+    }
+
     static final class Channel {
-        final String key, label, mode;
+        final String key, label, mode, identity;
         final boolean indicate;
         private final BluetoothGattCharacteristic characteristic;
         Channel(BluetoothGattCharacteristic characteristic, boolean indicate) {
@@ -551,6 +725,7 @@ final class BleGattClient {
             this.indicate = indicate;
             this.key = keyOf(characteristic);
             this.mode = indicate ? "Indicate" : "Notify";
+            this.identity = characteristic.getService().getUuid() + "/" + characteristic.getUuid() + "/" + mode;
             this.label = mode + "\n服务 " + characteristic.getService().getUuid() + " #" + characteristic.getService().getInstanceId()
                     + "\n特征 " + characteristic.getUuid() + " #" + characteristic.getInstanceId();
         }
@@ -558,14 +733,18 @@ final class BleGattClient {
 
     static final class State {
         final String deviceName, status, services, connectionDetails, address;
-        final boolean connected, busy, ready;
+        final boolean connected, busy, ready, reconnecting;
         final Channel selected;
         final List<Channel> channels;
-        State(String deviceName, String status, String services, String connectionDetails, String address, boolean connected, boolean busy, boolean ready,
+        State(String deviceName, String status, String services, String connectionDetails, String address, boolean connected, boolean busy, boolean ready, boolean reconnecting,
               Channel selected, List<Channel> channels) {
             this.deviceName = deviceName; this.status = status; this.services = services;
             this.connectionDetails = connectionDetails; this.address = address;
             this.connected = connected; this.busy = busy; this.ready = ready; this.selected = selected; this.channels = channels;
+            this.reconnecting = reconnecting;
+        }
+        String uniqueSelectedIdentity() {
+            return ready && selected != null && uniqueMatch(channels, selected.identity) != null ? selected.identity : "";
         }
     }
 }

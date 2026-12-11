@@ -17,6 +17,7 @@
     <string name="app_name">手柄回报率测试</string>
     <string name="ble_title">BLE</string>
     <string name="ble_device">选择设备</string>
+    <string name="ble_use_last">连接上次手柄和通道</string>
     <string name="ble_channel">选择通道</string>
     <string name="ble_disconnect">断开</string>
     <string name="ble_rate">接收率 / Hz</string>

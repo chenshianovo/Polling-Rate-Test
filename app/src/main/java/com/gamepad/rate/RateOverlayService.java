@@ -45,21 +45,27 @@ public final class RateOverlayService extends Service {
     private WindowManager.LayoutParams params;
     private boolean receiverRegistered;
     private final BroadcastReceiver screenOff = new BroadcastReceiver() {
-        @Override public void onReceive(Context context, Intent intent) { stopSelf(); }
+        @Override public void onReceive(Context context, Intent intent) {
+            if (runtime != null && runtime.usbMode) stopSelf();
+        }
     };
     private final Runnable update = new Runnable() {
         @Override public void run() {
             if (runtime == null || !Settings.canDrawOverlays(RateOverlayService.this)) { stopSelf(); return; }
             PacketRateSession.ViewData data = runtime.data();
             boolean expanded = controls.getVisibility() == View.VISIBLE;
-            String state = data.recording ? "记录中" : runtime.session.isPaused() ? "已暂停" : "已停止";
-            int currentRate = data.reportFormat.enabled() ? data.reportHz : data.hz;
-            String label = getString(R.string.overlay_compact_value, currentRate < 0 ? "—" : Integer.toString(currentRate));
+            BleGattClient.State ble = runtime.usbMode ? null : runtime.bleClient.state();
+            boolean reconnecting = ble != null && ble.reconnecting;
+            String state = reconnecting ? "等待原手柄重连" : data.recording ? "记录中" : runtime.session.isPaused() ? "已暂停" : "已停止";
+            boolean hasChannel = ble == null || (ble.ready && !reconnecting);
+            String packetHz = hasChannel && data.hz >= 0 ? Integer.toString(data.hz) : "—";
+            String reportHz = hasChannel && data.reportHz >= 0 ? Integer.toString(data.reportHz) : "—";
+            String label = getString(R.string.overlay_compact_value, data.reportFormat.enabled() ? reportHz : packetHz);
             if (expanded) {
                 label = getString(R.string.overlay_value, runtime.usbMode ? "USB" : "BLE",
-                        data.hz < 0 ? "—" : Integer.toString(data.hz), state, data.count);
+                        packetHz, state, data.count);
                 if (data.reportFormat.enabled()) label += getString(R.string.overlay_reports, data.reports,
-                        data.reportHz < 0 ? "—" : Integer.toString(data.reportHz), data.mergedPackets,
+                        reportHz, data.mergedPackets,
                         data.splitReports, data.pendingReportBytes);
             }
             text.setSingleLine(!expanded);
@@ -68,8 +74,9 @@ public final class RateOverlayService extends Service {
             text.setContentDescription(text.getText() + "，" + state + (expanded ? "，点击收起" : "，点击展开"));
             if (params.width != desiredWidth()) positionChanged();
             start.setText(runtime.session.isPaused() ? "继续" : "开始");
-            enabled(start, runtime.ready() && !data.recording);
-            enabled(pause, data.recording); enabled(export, data.count > 0);
+            enabled(start, runtime.ready() && !data.recording && !reconnecting);
+            pause.setText(reconnecting ? "取消重连" : "暂停");
+            enabled(pause, data.recording || reconnecting); enabled(export, data.count > 0);
             ui.postDelayed(this, 200);
         }
     };
@@ -104,14 +111,15 @@ public final class RateOverlayService extends Service {
         if (runtime != null && runtime != next) runtime.endOverlay();
         runtime = next;
         try {
-            if (!Settings.canDrawOverlays(this) || !runtime.ready()) throw new IllegalStateException("权限或设备连接不可用");
+            boolean waiting = !runtime.usbMode && runtime.bleClient.state().reconnecting;
+            if (!Settings.canDrawOverlays(this) || (!runtime.ready() && !waiting)) throw new IllegalStateException("权限或设备连接不可用");
             Notification notification = notification();
             if (Build.VERSION.SDK_INT >= 29) startForeground(NOTIFICATION, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);
             else startForeground(NOTIFICATION, notification);
             runtime.overlay = true; runtime.focus(true);
             if (window == null) createWindow();
             controls.setVisibility(View.GONE);
-            if (intent.getBooleanExtra("start", false)) runtime.startOrResume();
+            if (intent.getBooleanExtra("start", false) && !waiting) runtime.startOrResume();
             ui.removeCallbacks(update); ui.post(update);
         } catch (RuntimeException error) {
             Toast.makeText(this, "悬浮窗启动失败：" + error.getMessage(), Toast.LENGTH_LONG).show(); stopSelf();

@@ -1,17 +1,30 @@
 package com.gamepad.rate;
 
+import java.util.Arrays;
+import java.util.function.Consumer;
+
 /** Counts fixed-length logical reports across deliveries, with bounded framing state. */
 final class ReportStreamDecoder {
     private final int length;
     private final byte[] prefix;
     private final int[] fallback;
+    private final Consumer<byte[]> onReport;
+    private final byte[] frame;
     private int buffered;
     private long position, reportStart;
 
     ReportStreamDecoder(ReportFormat format) {
+        this(format, null);
+    }
+
+    /** The callback may read the reused report buffer only during the synchronous call. */
+    ReportStreamDecoder(ReportFormat format, Consumer<byte[]> onReport) {
         if (!format.enabled()) throw new IllegalArgumentException("报告计数未开启");
         length = format.bytesPerReport;
         prefix = format.prefixBytes();
+        this.onReport = onReport;
+        // The matched prefix is constant, including after fallback to an overlapping header.
+        frame = onReport == null ? null : Arrays.copyOf(prefix, length);
         // Prefix fallback keeps resynchronization linear, even for long repeated headers.
         fallback = new int[prefix.length];
         for (int i = 1, matched = 0; i < prefix.length; i++) {
@@ -31,6 +44,7 @@ final class ReportStreamDecoder {
                 if (buffered == prefix.length) reportStart = position - prefix.length + 1;
             } else {
                 if (buffered == 0) reportStart = position; // No header: the user guarantees alignment.
+                if (frame != null) frame[buffered] = value;
                 buffered++;
             }
             position++;
@@ -38,6 +52,7 @@ final class ReportStreamDecoder {
                 reports++;
                 if (reportStart < deliveryStart) splitReports++;
                 buffered = 0;
+                if (onReport != null) onReport.accept(frame);
             }
         }
         // Account for old partial headers abandoned during this delivery as well as new noise.

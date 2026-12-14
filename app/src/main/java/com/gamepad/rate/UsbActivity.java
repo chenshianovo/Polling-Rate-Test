@@ -37,6 +37,7 @@ public final class UsbActivity extends ThemedActivity {
     private TextView deviceName, connection, channelName, rate, status, timer, statistics, hex;
     private Button chooseDevice, chooseChannel, disconnect, startStop, duration, clear, export;
     private IntervalChartView chart;
+    private PacketPositionPanel position;
     private final Runnable refresh = new Runnable() {
         @Override public void run() { render(); ui.postDelayed(this, 100); }
     };
@@ -64,6 +65,7 @@ public final class UsbActivity extends ThemedActivity {
         manager = (UsbManager) getSystemService(USB_SERVICE);
         runtime = PacketRuntime.get(this, true);
         session = runtime.session;
+        position = new PacketPositionPanel(this, session);
         seconds = runtime.seconds;
         client = runtime.usbClient;
         selectedDevice = client.selectedDevice();
@@ -101,6 +103,7 @@ public final class UsbActivity extends ThemedActivity {
         finishPermission();
     }
     @Override protected void onPause() {
+        position.closeOptions();
         resumed = false;
         runtime.pause();
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -166,6 +169,7 @@ public final class UsbActivity extends ThemedActivity {
         long now = SystemClock.elapsedRealtimeNanos();
         UsbHostClient.State transport = client.state();
         PacketRateSession.ViewData data = session.view(now);
+        position.refresh(transport.ready);
         ReportCountingDialog.render(this, data, R.id.usb_report_counting, R.id.usb_reports, transport.ready && !transport.busy);
         deviceName.setText(transport.device); connection.setText(transport.status);
         channelName.setText(transport.channel.isEmpty() ? "尚未选择端点" : transport.channel);

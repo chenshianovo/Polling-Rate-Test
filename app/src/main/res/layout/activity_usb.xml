@@ -14,6 +14,9 @@
             <TextView android:id="@+id/usb_channel_name" style="@style/Caption" android:textIsSelectable="true" />
             <Button android:id="@+id/usb_disconnect" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:text="@string/usb_disconnect" />
         </com.gamepad.rate.CollapsibleCard>
+        <com.gamepad.rate.CollapsibleCard style="@style/Card" android:tag="usb_xy|XY 位置">
+            <include layout="@layout/packet_position" />
+        </com.gamepad.rate.CollapsibleCard>
         <com.gamepad.rate.CollapsibleCard style="@style/Card" android:tag="activity_usb.xml_1|测试与导出">
             <TextView style="@style/Caption" android:text="@string/usb_rate" />
             <TextView android:id="@+id/usb_rate" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/empty_rate" android:textColor="?attr/accentColor" android:tag="accent" android:textSize="60sp" android:textStyle="bold" android:fontFamily="monospace" />

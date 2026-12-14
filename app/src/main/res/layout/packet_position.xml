@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
+    <FrameLayout android:layout_width="match_parent" android:layout_height="wrap_content">
+        <com.gamepad.rate.PacketPositionView android:id="@+id/xy_plot"
+            android:layout_width="match_parent" android:layout_height="192dp"
+            android:contentDescription="@string/xy_plot" />
+        <TextView android:id="@+id/xy_settings" android:layout_width="wrap_content"
+            android:layout_height="48dp" android:minWidth="52dp" android:layout_gravity="end|top"
+            android:gravity="center" android:text="@string/xy_settings" android:textSize="14sp"
+            android:background="?android:attr/selectableItemBackground" android:focusable="true"
+            android:textColor="?attr/accentColor" android:tag="accent" />
+    </FrameLayout>
+    <TextView android:id="@+id/xy_interval" style="@style/Caption" android:gravity="center"
+        android:layout_marginTop="4dp" android:fontFamily="monospace" android:textSize="16sp"
+        android:textColor="?attr/primaryText" android:tag="primary" />
+    <LinearLayout android:id="@+id/xy_options" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone"
+        android:layout_marginTop="8dp">
+        <TextView android:id="@+id/xy_reading" style="@style/Caption" android:gravity="center" />
+        <Spinner android:id="@+id/xy_format" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:minHeight="48dp" android:spinnerMode="dropdown" />
+        <LinearLayout android:id="@+id/xy_offsets" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:orientation="vertical">
+            <TextView style="@style/Caption" android:text="@string/xy_offset_hint" />
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:orientation="horizontal" android:gravity="center_vertical">
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:labelFor="@id/xy_offset_x" android:text="@string/xy_x" />
+                <EditText android:id="@+id/xy_offset_x" style="@style/AxisField"
+                    android:inputType="number" android:hint="@string/xy_offset_x" />
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:labelFor="@id/xy_offset_y" android:text="@string/xy_y" />
+                <EditText android:id="@+id/xy_offset_y" style="@style/AxisField"
+                    android:inputType="number" android:hint="@string/xy_offset_y" />
+            </LinearLayout>
+        </LinearLayout>
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
+            <CheckBox android:id="@+id/xy_flip_x" android:layout_width="0dp" android:layout_weight="1"
+                android:layout_height="wrap_content" android:minHeight="48dp" android:text="@string/xy_flip_x" />
+            <CheckBox android:id="@+id/xy_flip_y" android:layout_width="0dp" android:layout_weight="1"
+                android:layout_height="wrap_content" android:minHeight="48dp" android:text="@string/xy_flip_y" />
+        </LinearLayout>
+        <Button android:id="@+id/xy_apply" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:text="@string/xy_apply" />
+        <TextView android:id="@+id/xy_hint" style="@style/Caption" android:gravity="center"
+            android:layout_marginTop="8dp" android:text="@string/xy_center_hint" />
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
+            <Button android:id="@+id/xy_calibrate" style="@style/ActionButton" android:tag="action" android:text="@string/xy_calibrate" />
+            <Button android:id="@+id/xy_manual" style="@style/ActionButton" android:text="@string/xy_manual" />
+        </LinearLayout>
+        <LinearLayout android:id="@+id/xy_ranges" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone">
+            <TextView style="@style/Caption" android:text="@string/xy_range_columns" android:gravity="center" />
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
+                <TextView android:layout_width="24dp" android:layout_height="wrap_content" android:text="@string/xy_x" />
+                <EditText android:id="@+id/xy_min_x" style="@style/AxisField" />
+                <EditText android:id="@+id/xy_center_x" style="@style/AxisField" />
+                <EditText android:id="@+id/xy_max_x" style="@style/AxisField" />
+            </LinearLayout>
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
+                <TextView android:layout_width="24dp" android:layout_height="wrap_content" android:text="@string/xy_y" />
+                <EditText android:id="@+id/xy_min_y" style="@style/AxisField" />
+                <EditText android:id="@+id/xy_center_y" style="@style/AxisField" />
+                <EditText android:id="@+id/xy_max_y" style="@style/AxisField" />
+            </LinearLayout>
+            <Button android:id="@+id/xy_save_range" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:tag="action" android:text="@string/xy_save_range" />
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>

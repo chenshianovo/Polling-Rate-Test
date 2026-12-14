@@ -3,7 +3,7 @@
     <string name="overlay_compact_value">%1$s Hz</string>
     <string name="report_counting_on">报告计数：每份 %1$d 字节</string>
     <string name="report_summary">完整报告 %1$d 条 · %2$s 条/秒\n合包完成 %3$d 次 · 拆包完成 %4$d 条 · 待拼 %5$d 字节\n失配跳过 %6$d 字节 · 中断残片 %7$d 字节</string>
-    <string name="overlay_reports">\n报告 %1$d · %2$s/秒\n合包 %3$d · 拆包 %4$d\n待拼 %5$d 字节</string>
+    <string name="overlay_reports">\n接收 %1$s Hz · 报告 %2$d\n合包 %3$d · 拆包 %4$d\n待拼 %5$d 字节</string>
     <string name="profile_title">我的</string>
     <string name="export_directory_label">修改导出目录</string>
     <string name="appearance_label">外观</string>
@@ -26,7 +26,7 @@
     <string name="ble_stats">全程平均 %1$s Hz\n平均间隔 %2$s ms\n最小 / 最大 %3$s / %4$s ms\nP95 / 抖动 %5$s / %6$s ms\n本轮 %7$d 次 · %8$d 字节\n相同时间戳 %9$d · 逆序忽略 %10$d</string>
     <string name="title">标准手柄</string>
     <string name="overlay_button">悬浮窗</string>
-    <string name="overlay_value">%1$s  %2$s Hz\n%3$s · %4$d 次</string>
+    <string name="overlay_value">%1$s · %2$s · %3$d 次</string>
     <string name="panel_title">%1$s  %2$s</string>
     <string name="usb_title">USB</string>
     <string name="usb_device">选择设备</string>
@@ -44,4 +44,24 @@
     <string name="controller_label">实时输入</string>
     <string name="chart_description">采样间隔折线图，数值统计见上方</string>
     <string name="stick_description">左右摇杆位置，详细轴值显示在下方</string>
+    <string name="xy_plot">XY 平面位置</string>
+    <string name="xy_settings">设置</string>
+    <string name="xy_close">收起</string>
+    <string name="xy_interval">包间隔  %1$s ms</string>
+    <string name="xy_offset_x">X 起始字节</string>
+    <string name="xy_offset_hint">起始字节从 1 计，包含报告头</string>
+    <string name="xy_offset_y">Y 起始字节</string>
+    <string name="xy_flip_x">反转 X</string>
+    <string name="xy_flip_y">反转 Y</string>
+    <string name="xy_apply">应用格式与方向</string>
+    <string name="xy_center_hint">先点转圈校准，再沿外圈转动</string>
+    <string name="xy_rotate_hint">松手回中后点完成</string>
+    <string name="xy_calibrate">转圈校准</string>
+    <string name="xy_manual">手动范围</string>
+    <string name="xy_finish">完成</string>
+    <string name="xy_cancel">取消校准</string>
+    <string name="xy_range_columns">最小值　　　中点　　　最大值</string>
+    <string name="xy_x">X</string>
+    <string name="xy_y">Y</string>
+    <string name="xy_save_range">保存范围</string>
 </resources>

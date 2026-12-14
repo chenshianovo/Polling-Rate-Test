@@ -16,6 +16,9 @@
             <TextView android:id="@+id/ble_channel_name" style="@style/Caption" android:textIsSelectable="true" />
             <Button android:id="@+id/ble_disconnect" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:text="@string/ble_disconnect" />
         </com.gamepad.rate.CollapsibleCard>
+        <com.gamepad.rate.CollapsibleCard style="@style/Card" android:tag="ble_xy|XY 位置">
+            <include layout="@layout/packet_position" />
+        </com.gamepad.rate.CollapsibleCard>
         <com.gamepad.rate.CollapsibleCard style="@style/Card" android:tag="ble_link_info|连接信息">
             <TextView android:id="@+id/ble_link_info" style="@style/Caption" android:lineSpacingExtra="5dp" android:textIsSelectable="true" />
             <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">

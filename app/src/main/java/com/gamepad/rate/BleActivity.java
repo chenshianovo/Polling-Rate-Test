@@ -39,6 +39,7 @@ public final class BleActivity extends ThemedActivity {
     private BleGattClient.State lastTargetCheckedState;
     private boolean hasLastTarget;
     private IntervalChartView chart;
+    private PacketPositionPanel position;
     private int seconds;
     private String shownServices = "";
     private String shownLinkInfo = "";
@@ -74,6 +75,7 @@ public final class BleActivity extends ThemedActivity {
         chart = findViewById(R.id.ble_chart);
         runtime = PacketRuntime.get(this, false);
         session = runtime.session;
+        position = new PacketPositionPanel(this, session);
         seconds = runtime.seconds;
         client = runtime.bleClient;
         findViewById(R.id.overlay_button).setOnClickListener(view -> RateOverlayService.toggle(this, runtime));
@@ -136,6 +138,7 @@ public final class BleActivity extends ThemedActivity {
     }
 
     @Override protected void onPause() {
+        position.closeOptions();
         runtime.pause();
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         ui.removeCallbacks(refresh);
@@ -265,6 +268,7 @@ public final class BleActivity extends ThemedActivity {
         long now = SystemClock.elapsedRealtimeNanos();
         BleGattClient.State transport = client.state();
         PacketRateSession.ViewData data = session.view(now);
+        position.refresh(transport.ready);
         ReportCountingDialog.render(this, data, R.id.ble_report_counting, R.id.ble_reports, transport.ready && !transport.busy);
         deviceName.setText(transport.deviceName);
         connection.setText(transport.status);

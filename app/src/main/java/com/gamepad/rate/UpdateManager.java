@@ -18,6 +18,7 @@ import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -27,6 +28,7 @@ import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -62,13 +64,33 @@ final class UpdateManager {
         busy(false, stage + "：" + UpdateErrors.describe(error));
         activity.findViewById(R.id.open_release).setVisibility(View.VISIBLE);
     }
+    // Called only on the update worker. Keep parsing, APK writes and verification outside the retry.
+    private <T> T withRetry(String stage, Callable<T> request) throws Exception {
+        try {
+            return request.call();
+        } catch (IOException error) {
+            if (destroyed || Thread.currentThread().isInterrupted() || !UpdateErrors.canRetry(error)) throw error;
+            boolean dns = UpdateErrors.isDnsFailure(error);
+            Log.w("GamepadRateUpdate", stage + "首次失败，准备重试", error);
+            ui(() -> {
+                status(dns ? "域名解析失败，11 秒后重试…" : stage + "暂时失败，1 秒后重试…");
+                activity.findViewById(R.id.open_release).setVisibility(View.VISIBLE);
+            });
+            // A failed DNS lookup can be cached. shutdownNow() interrupts either wait.
+            Thread.sleep(dns ? 11_000L : 1_000L);
+            if (destroyed || Thread.currentThread().isInterrupted()) throw error;
+            ui(() -> status("正在重试" + stage + "…"));
+            return request.call();
+        }
+    }
     void check() {
         if (busy) return;
         busy(true, "正在检查更新…");
         worker.execute(() -> {
             try {
                 PackageInfo installed = installed();
-                JSONArray releases = new JSONArray(new String(read(API, 2 * 1024 * 1024), StandardCharsets.UTF_8));
+                byte[] metadata = withRetry("检查更新", () -> read(API, 2 * 1024 * 1024));
+                JSONArray releases = new JSONArray(new String(metadata, StandardCharsets.UTF_8));
                 JSONObject best = null, asset = null;
                 long bestVersion = version(installed.versionName);
                 for (int i = 0; i < releases.length(); i++) {
@@ -120,21 +142,21 @@ final class UpdateManager {
                 if (!directory.isDirectory() && !directory.mkdirs()) throw new IllegalStateException("无法创建下载目录");
                 file = new File(directory, UUID.randomUUID() + ".apk");
                 MessageDigest digest = MessageDigest.getInstance("SHA-256");
-                HttpURLConnection http = open(url);
+                HttpURLConnection http = withRetry("连接下载服务器", () -> open(url, 15_000, 20_000));
                 try (InputStream input = http.getInputStream(); FileOutputStream output = new FileOutputStream(file)) {
                     byte[] buffer = new byte[32 * 1024];
                     long total = 0;
                     int lastPercent = -1, count;
                     while ((count = input.read(buffer)) != -1) {
-                        if (destroyed || Thread.currentThread().isInterrupted()) throw new java.io.IOException("下载已取消");
+                        if (destroyed || Thread.currentThread().isInterrupted()) throw new IOException("下载已取消");
                         total += count;
-                        if (total > size) throw new java.io.IOException("附件大小不匹配");
+                        if (total > size) throw new IOException("附件大小不匹配");
                         digest.update(buffer, 0, count); output.write(buffer, 0, count);
                         int percent = (int) (total * 100 / size);
                         if (percent != lastPercent) { lastPercent = percent; ui(() -> status("正在下载 " + percent + "%")); }
                     }
                     if (total != size || !hex(digest.digest()).equalsIgnoreCase(expected.substring(7)))
-                        throw new java.io.IOException("安装包校验失败");
+                        throw new IOException("安装包校验失败");
                     output.getFD().sync();
                 } finally { http.disconnect(); }
                 verifyPackage(file);
@@ -204,37 +226,43 @@ final class UpdateManager {
         if (active != null) active.disconnect();
         worker.shutdownNow();
     }
-    private HttpURLConnection open(String address) throws Exception {
+    private HttpURLConnection open(String address, int connectTimeoutMs, int readTimeoutMs) throws IOException {
         URL url = new URL(address);
         for (int redirects = 0; redirects < 6; redirects++) {
-            if (destroyed) throw new java.io.IOException("操作已取消");
+            if (destroyed || Thread.currentThread().isInterrupted()) throw new IOException("操作已取消");
             String host = url.getHost();
             if (!url.getProtocol().equals("https") || !Arrays.asList("api.github.com", "github.com",
                     "release-assets.githubusercontent.com", "objects.githubusercontent.com").contains(host))
-                throw new java.io.IOException("更新地址不受支持");
+                throw new IOException("更新地址不受支持");
             HttpURLConnection http = (HttpURLConnection) url.openConnection();
             connection = http;
-            http.setConnectTimeout(15000); http.setReadTimeout(20000); http.setInstanceFollowRedirects(false);
+            http.setConnectTimeout(connectTimeoutMs); http.setReadTimeout(readTimeoutMs); http.setInstanceFollowRedirects(false);
             http.setRequestProperty("User-Agent", "GamepadRate-Android");
             int status;
             try { status = http.getResponseCode(); }
-            catch (Exception error) { http.disconnect(); throw error; }
+            catch (IOException | RuntimeException error) { http.disconnect(); throw error; }
             if (status >= 300 && status < 400) {
                 String location = http.getHeaderField("Location"); http.disconnect();
-                if (location == null) throw new java.io.IOException("更新地址重定向失败");
+                if (location == null) throw new IOException("更新地址重定向失败");
                 url = new URL(url, location); continue;
             }
-            if (status != 200) { http.disconnect(); throw new UpdateErrors.HttpFailure(status); }
+            if (status != 200) {
+                boolean defer = http.getHeaderField("Retry-After") != null
+                        || "0".equals(http.getHeaderField("X-RateLimit-Remaining"));
+                http.disconnect();
+                throw new UpdateErrors.HttpFailure(status, defer);
+            }
             return http;
         }
-        throw new java.io.IOException("重定向次数过多");
+        throw new IOException("重定向次数过多");
     }
-    private byte[] read(String url, int limit) throws Exception {
-        HttpURLConnection http = open(url);
+    private byte[] read(String url, int limit) throws IOException {
+        HttpURLConnection http = open(url, 8_000, 12_000);
         try (InputStream input = http.getInputStream(); ByteArrayOutputStream output = new ByteArrayOutputStream()) {
             byte[] buffer = new byte[8192]; int count;
             while ((count = input.read(buffer)) != -1) {
-                if (destroyed || output.size() + count > limit) throw new java.io.IOException("更新信息超出限制");
+                if (destroyed || Thread.currentThread().isInterrupted()) throw new IOException("操作已取消");
+                if (output.size() + count > limit) throw new IOException("更新信息超出限制");
                 output.write(buffer, 0, count);
             }
             return output.toByteArray();

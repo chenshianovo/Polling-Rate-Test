@@ -16,6 +16,7 @@ final class PacketRateSession {
     private byte[] reportStatuses;
     private int[] splitReportsByPacket, pendingBytesByPacket, skippedBytesByPacket;
     private ReportStreamDecoder reportDecoder;
+    final PacketAxes axes = new PacketAxes();
     private int reports, mergedPackets, unmatchedPackets, splitReports, skippedReportBytes, discardedFragmentBytes;
     private final RateStatistics stats = new RateStatistics();
     private final int[] lengths = new int[RateStatistics.CAPACITY];
@@ -38,6 +39,7 @@ final class PacketRateSession {
     }
 
     synchronized void clear() {
+        axes.beginSegment();
         Arrays.fill(payloads, 0, stats.size(), null);
         stats.clear();
         recording = false;
@@ -59,6 +61,7 @@ final class PacketRateSession {
     synchronized void channelChanged() {
         generation++;
         reportFormat = ReportFormat.OFF;
+        axes.channelChanged();
         clear();
         preview = new byte[0];
         previewLength = 0;
@@ -71,6 +74,7 @@ final class PacketRateSession {
         if (recording || generation != expectedGeneration) return false;
         clear();
         reportFormat = format;
+        axes.framing(format);
         return true;
     }
 
@@ -95,7 +99,7 @@ final class PacketRateSession {
             splitReportsByPacket = new int[RateStatistics.CAPACITY];
             pendingBytesByPacket = new int[RateStatistics.CAPACITY];
             skippedBytesByPacket = new int[RateStatistics.CAPACITY];
-            reportDecoder = new ReportStreamDecoder(reportFormat);
+            reportDecoder = new ReportStreamDecoder(reportFormat, axes::report);
         }
         if (connection != null) {
             connectionIds = new int[RateStatistics.CAPACITY];
@@ -131,6 +135,7 @@ final class PacketRateSession {
         pausedNs += gap;
         if (deadlineNs > 0) deadlineNs += gap;
         stats.beginSegment();
+        axes.beginSegment();
         segmentNs = nowNs;
         recording = true;
         paused = false;
@@ -160,6 +165,7 @@ final class PacketRateSession {
             return;
         }
         if (stats.add(timestampNs, timestampNs / 1_000_000L, false)) {
+            axes.packet(timestampNs, value, reportFormat.enabled());
             lengths[index] = value.length;
             payloads[index] = value.clone();
             if (reportFormat.enabled()) {
@@ -195,6 +201,7 @@ final class PacketRateSession {
     synchronized boolean isRecording() { return recording; }
 
     private void discardPendingReports() {
+        axes.discardPending();
         if (reportDecoder != null) discardedFragmentBytes += reportDecoder.discardPending();
     }
 

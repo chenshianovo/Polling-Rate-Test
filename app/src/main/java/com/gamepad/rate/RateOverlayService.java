@@ -29,6 +29,7 @@ import android.view.ViewConfiguration;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -40,6 +41,9 @@ public final class RateOverlayService extends Service {
     private PacketRuntime runtime;
     private WindowManager manager;
     private LinearLayout window, controls;
+    private ScrollView details;
+    private PacketPositionView position;
+    private TextView interval, summary;
     private DragTextView text;
     private Button start, pause, export;
     private WindowManager.LayoutParams params;
@@ -53,23 +57,21 @@ public final class RateOverlayService extends Service {
         @Override public void run() {
             if (runtime == null || !Settings.canDrawOverlays(RateOverlayService.this)) { stopSelf(); return; }
             PacketRateSession.ViewData data = runtime.data();
-            boolean expanded = controls.getVisibility() == View.VISIBLE;
+            boolean expanded = details.getVisibility() == View.VISIBLE;
             BleGattClient.State ble = runtime.usbMode ? null : runtime.bleClient.state();
             boolean reconnecting = ble != null && ble.reconnecting;
             String state = reconnecting ? "等待原手柄重连" : data.recording ? "记录中" : runtime.session.isPaused() ? "已暂停" : "已停止";
-            boolean hasChannel = ble == null || (ble.ready && !reconnecting);
+            boolean hasChannel = ble == null ? runtime.ready() : ble.ready && !reconnecting;
             String packetHz = hasChannel && data.hz >= 0 ? Integer.toString(data.hz) : "—";
             String reportHz = hasChannel && data.reportHz >= 0 ? Integer.toString(data.reportHz) : "—";
             String label = getString(R.string.overlay_compact_value, data.reportFormat.enabled() ? reportHz : packetHz);
             if (expanded) {
-                label = getString(R.string.overlay_value, runtime.usbMode ? "USB" : "BLE",
-                        packetHz, state, data.count);
-                if (data.reportFormat.enabled()) label += getString(R.string.overlay_reports, data.reports,
-                        reportHz, data.mergedPackets,
-                        data.splitReports, data.pendingReportBytes);
+                position.refresh(hasChannel, interval);
+                String detail = getString(R.string.overlay_value, runtime.usbMode ? "USB" : "BLE", state, data.count);
+                if (data.reportFormat.enabled()) detail += getString(R.string.overlay_reports, packetHz,
+                        data.reports, data.mergedPackets, data.splitReports, data.pendingReportBytes);
+                summary.setText(detail);
             }
-            text.setSingleLine(!expanded);
-            text.setTextSize(expanded && data.reportFormat.enabled() ? 14 : 18);
             text.setText(label);
             text.setContentDescription(text.getText() + "，" + state + (expanded ? "，点击收起" : "，点击展开"));
             if (params.width != desiredWidth()) positionChanged();
@@ -118,7 +120,8 @@ public final class RateOverlayService extends Service {
             else startForeground(NOTIFICATION, notification);
             runtime.overlay = true; runtime.focus(true);
             if (window == null) createWindow();
-            controls.setVisibility(View.GONE);
+            details.setVisibility(View.GONE);
+            position.bind(runtime.session, true);
             if (intent.getBooleanExtra("start", false) && !waiting) runtime.startOrResume();
             ui.removeCallbacks(update); ui.post(update);
         } catch (RuntimeException error) {
@@ -147,8 +150,28 @@ public final class RateOverlayService extends Service {
         text.setMinHeight(dp(36)); text.setGravity(Gravity.CENTER_VERTICAL);
         text.setSingleLine(true); text.setText(getString(R.string.overlay_compact_value, "—"));
         window.addView(text, new LinearLayout.LayoutParams(-1, -2));
-        controls = new LinearLayout(this); controls.setOrientation(LinearLayout.VERTICAL); controls.setVisibility(View.GONE);
-        window.addView(controls, new LinearLayout.LayoutParams(-1, -2));
+        details = new ScrollView(this);
+        details.setVisibility(View.GONE);
+        window.addView(details, new LinearLayout.LayoutParams(-1, -2));
+        controls = new LinearLayout(this);
+        controls.setOrientation(LinearLayout.VERTICAL);
+        details.addView(controls, new ScrollView.LayoutParams(-1, -2));
+        position = new PacketPositionView(this, null);
+        position.setContentDescription(getString(R.string.xy_plot));
+        controls.addView(position, new LinearLayout.LayoutParams(-1, dp(124)));
+        interval = new TextView(this);
+        interval.setTextColor(Color.WHITE);
+        interval.setTextSize(14);
+        interval.setGravity(Gravity.CENTER);
+        interval.setPadding(0, 0, 0, dp(4));
+        interval.setShadowLayer(dp(2), 0, dp(1), Color.BLACK);
+        controls.addView(interval, new LinearLayout.LayoutParams(-1, -2));
+        summary = new TextView(this);
+        summary.setTextColor(Color.WHITE);
+        summary.setTextSize(14);
+        summary.setShadowLayer(dp(2), 0, dp(1), Color.BLACK);
+        summary.setPadding(dp(8), dp(2), dp(8), dp(4));
+        controls.addView(summary, new LinearLayout.LayoutParams(-1, -2));
         LinearLayout first = row(), second = row();
         start = button(first, "开始", () -> runtime.startOrResume()); pause = button(first, "暂停", () -> runtime.pauseRecording());
         export = button(second, "导出", () -> {
@@ -164,28 +187,64 @@ public final class RateOverlayService extends Service {
         params.y = getSharedPreferences("overlay", MODE_PRIVATE).getInt("y", dp(100));
         clampPosition();
         text.setOnClickListener(view -> {
-            controls.setVisibility(controls.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
+            boolean expand = details.getVisibility() != View.VISIBLE;
+            details.setVisibility(expand ? View.VISIBLE : View.GONE);
+            if (expand) details.scrollTo(0, 0);
             ui.removeCallbacks(update); update.run(); window.post(this::positionChanged);
         });
-        text.setOnTouchListener(new View.OnTouchListener() {
-            private float downX, downY; private int x, y; private boolean dragged;
+        // Children get first refusal, so buttons keep their normal clicks and ripple feedback.
+        window.setMotionEventSplittingEnabled(false);
+        controls.setMotionEventSplittingEnabled(false);
+        View.OnTouchListener gesture = new View.OnTouchListener() {
+            private float downX, downY;
+            private int x, y;
+            private boolean tracking, dragged, scrollable;
             private final int slop = ViewConfiguration.get(RateOverlayService.this).getScaledTouchSlop();
             @Override public boolean onTouch(View view, MotionEvent event) {
                 switch (event.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN:
-                        downX = event.getRawX(); downY = event.getRawY(); x = params.x; y = params.y; dragged = false; return true;
+                        downX = event.getRawX(); downY = event.getRawY();
+                        x = params.x; y = params.y;
+                        tracking = true; dragged = false;
+                        // Leave vertical swipes to ScrollView only when its content overflows.
+                        scrollable = view == controls && (details.canScrollVertically(-1) || details.canScrollVertically(1));
+                        if (view == controls && !scrollable) details.requestDisallowInterceptTouchEvent(true);
+                        return true;
+                    case MotionEvent.ACTION_CANCEL:
+                    case MotionEvent.ACTION_POINTER_DOWN:
+                        tracking = false;
+                        return true;
                     case MotionEvent.ACTION_MOVE:
-                        float dx = event.getRawX() - downX, dy = event.getRawY() - downY;
-                        if (Math.hypot(dx, dy) > slop) dragged = true;
-                        if (dragged) { params.x = x + Math.round(dx); params.y = y + Math.round(dy); positionChanged(); } return true;
                     case MotionEvent.ACTION_UP:
-                        if (dragged) getSharedPreferences("overlay", MODE_PRIVATE).edit().putInt("x", params.x).putInt("y", params.y).apply();
-                        else view.performClick();
+                        if (!tracking) return true;
+                        float dx = event.getRawX() - downX, dy = event.getRawY() - downY;
+                        if (!dragged && Math.hypot(dx, dy) > slop) {
+                            // A diagonal swipe can exceed radial slop before ScrollView crosses its Y threshold.
+                            if (scrollable && Math.abs(dy) >= Math.abs(dx)) {
+                                tracking = false;
+                                return true;
+                            }
+                            dragged = true;
+                            if (scrollable) details.requestDisallowInterceptTouchEvent(true);
+                        }
+                        if (dragged) {
+                            params.x = x + Math.round(dx); params.y = y + Math.round(dy);
+                            positionChanged();
+                        }
+                        if (event.getActionMasked() == MotionEvent.ACTION_UP) {
+                            tracking = false;
+                            if (dragged) getSharedPreferences("overlay", MODE_PRIVATE).edit()
+                                    .putInt("x", params.x).putInt("y", params.y).apply();
+                            else text.performClick();
+                        }
                         return true;
                     default: return true;
                 }
             }
-        });
+        };
+        text.setOnTouchListener(gesture);
+        controls.setOnTouchListener(gesture);
+        window.setOnTouchListener(gesture);
         manager.addView(window, params);
         window.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
             if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) positionChanged();
@@ -207,7 +266,7 @@ public final class RateOverlayService extends Service {
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
     private int desiredWidth() {
         int screenWidth = getResources().getDisplayMetrics().widthPixels;
-        if (controls.getVisibility() == View.VISIBLE) return Math.min(dp(220), screenWidth);
+        if (details.getVisibility() == View.VISIBLE) return Math.min(dp(220), screenWidth);
         int content = (int) Math.ceil(text.getPaint().measureText(text.getText().toString()));
         return Math.min(screenWidth, Math.max(dp(72), content + text.getPaddingLeft() + text.getPaddingRight()
                 + window.getPaddingLeft() + window.getPaddingRight()));
@@ -215,7 +274,7 @@ public final class RateOverlayService extends Service {
     private void clampPosition() {
         DisplayMetrics metrics = new DisplayMetrics(); manager.getDefaultDisplay().getMetrics(metrics);
         params.width = desiredWidth();
-        int height = Math.max(window.getHeight(), dp(48) + (controls.getVisibility() == View.VISIBLE ? dp(108) : 0));
+        int height = Math.max(window.getHeight(), dp(48));
         params.x = Math.max(0, Math.min(params.x, metrics.widthPixels - params.width));
         params.y = Math.max(0, Math.min(params.y, metrics.heightPixels - height));
     }

@@ -4,11 +4,19 @@
 
 ## 下载与安装
 
-已发布版本为 **1.5.0 测试版**（versionCode 6）。如需测试 BLE 自动重连和连接参数兼容回调，请从当前源码构建。2026-12-11 的调试构建通过 63 项单元测试，Lint 报告 0 错误、5 条警告。已在一加 5T 上覆盖安装并打开 BLE 首页，手柄断线续测仍待实机验证。
+**[下载 1.5.1 测试版 APK](https://github.com/chenshianovo/Polling-Rate-Test/releases/download/v1.5.1/GamepadRate-1.5.1-debug.apk)**（versionCode 7） · [发布说明与校验文件](https://github.com/chenshianovo/Polling-Rate-Test/releases/tag/v1.5.1)
 
-本版安装包为 `GamepadRate-1.5.0-debug.apk`。从 [Releases](https://github.com/chenshianovo/Polling-Rate-Test/releases) 取得对应版本后，传到手机打开安装；系统询问时，允许当前文件管理器安装应用。此为**调试签名测试包**，使用与 1.4.0 及先前版本相同的证书，可覆盖同证书旧版。自行构建通常使用自己的调试证书，无法覆盖另一证书签名的版本。
+已安装本仓库 1.5.0 的用户可在“我的 → 检查更新”中升级。若旧版无法访问更新接口，可直接下载上面的 APK，在手机上打开并确认安装。本版使用与 1.5.0 相同的调试签名，可覆盖同签名旧版。自行编译的 APK 若使用其他证书，则无法直接覆盖。
 
 Release 附件提供 APK、SHA-256、源码 ZIP 和构建信息。源码树不包含 SDK、Gradle 缓存、签名密钥、用户采集数据或 APK。
+
+## 1.5.1 新功能
+
+- BLE 和 USB 页面可查看摇杆 XY 圆形图及包间隔。支持转圈校准、手动设置范围和合包、拆包解析。
+- 悬浮窗收起时只显示回报率。展开后轻点数字、圆形图、统计或空白处可收起，拖动这些区域可移动窗口。小屏下可上下滚动详情。
+- BLE 悬浮测试中断线后，重新订阅原通道即可续测。下次打开 BLE 页也可选择“连接上次手柄和通道”。
+- 手机成功回调连接参数时，界面和 CSV 显示连接间隔、外设延迟和监督超时。系统未提供的数值留空。详见[连接参数兼容说明](docs/ble-callback-compatibility.md)。
+- 检查更新或建立下载连接遇到临时网络错误时自动重试一次，等待期间可直接打开发布页。
 
 ## 1.5.0 新功能
 
@@ -17,13 +25,11 @@ Release 附件提供 APK、SHA-256、源码 ZIP 和构建信息。源码树不�
 - 规则只作用于当前通道，切换设备或通道后关闭；修改规则会清空本轮，需先导出。暂停/停止会丢弃未完成残片并记录字节数，继续后不跨缺口拼接。原接收率与间隔曲线仍按包统计，完整报告计在最后片段接收时刻，不伪造采样时间。
 - BLE、USB、标准手柄 CSV 的参数名改为中文；蓝牙连接参数名及已知状态也中文化，保留完整 payload、原始时间戳和快照编号。CSV 格式版本为 2，按旧英文列名读取的脚本需更新。
 
-详细规则与示例见 [合包、拆包报告计数与中文 CSV](docs/report-counting-and-csv-zh.md)。本轮已完成编译和 53 项单元测试，实际手柄、手机及后台悬浮行为仍待真机验收。
+详细规则与示例见 [合包、拆包报告计数与中文 CSV](docs/report-counting-and-csv-zh.md)。
 
 ## 1.4.0 已发布功能
 
-增加当前 BLE 设备常驻显示、可折叠连接信息、RSSI/PHY 读取、手动 ATT MTU 协商、CSV 参数历史，以及 OTA 网络错误分类与发布页备用入口。“管理配对”通过系统设置取消配对。已发布版本受 SDK 35 公开接口限制，LL 长度与连接间隔等参数显示不可获取；未回调的 MTU 不填默认值冒充协商结果。历史格式见 [蓝牙连接信息与 CSV（1.4.0）](docs/ble-connection-info.md)。
-
-工作区的兼容改动会被动接收 `onConnectionUpdated`：手机实际回调成功且数值有效，才显示、导出连接间隔、外设延迟、监督超时及来源、时间；未回调则留空，正常回报率测试不等待此回调。最低系统仍是 Android 8.0，不依赖 Root，也不保证所有系统都派发这个回调。LL TX/RX 长度没有通用 GATT 回调，继续标明未提供。实现与排查思路见 [连接参数兼容说明](docs/ble-callback-compatibility.md)。
+增加当前 BLE 设备常驻显示、可折叠连接信息、RSSI/PHY 读取、手动 ATT MTU 协商、CSV 参数历史，以及 OTA 网络错误分类与发布页备用入口。“管理配对”通过系统设置取消配对。1.4.0 未提供 LL 长度与连接间隔。历史格式见 [蓝牙连接信息与 CSV（1.4.0）](docs/ble-connection-info.md)。
 
 ## 1.3.0 新功能
 
@@ -155,11 +161,9 @@ JDK 17、Android SDK Platform 35、Build Tools 34.0.0、AGP 8.7.3、Gradle 8.9�
 
 Linux/macOS 使用 `bash ./gradlew assembleDebug testDebugUnitTest lintDebug`。产物为 `app/build/outputs/apk/debug/app-debug.apk`。build-apk.ps1 使用开发机忽略目录 .build-tools 中已有的工具链；其他电脑直接使用 Wrapper。Wrapper 下载校验固定在 gradle-wrapper.properties。
 
-1.5.0 于 2026-11-04 完成 `assembleDebug testDebugUnitTest lintDebug`，结果为 **BUILD SUCCESSFUL；53 项单元测试通过，0 失败、0 错误；Android Lint 0 错误、5 条警告**。警告为 `GradleDependency`（依赖新版提示）、`DataExtractionRules`（备份规则建议）、`Overdraw`（重复背景绘制）及两处 `SetTextI18n`（文字拼接）；本轮没有新增或升级依赖。回归测试覆盖合包/拆包流式计数、报告头跨接收、残片中断隔离、中文 CSV、冻结快照、计时和既有连接统计。
+1.5.1 已完成 `assembleDebug testDebugUnitTest lintDebug`。**87 项单元测试全部通过，Lint 0 错误、26 条警告。** 测试覆盖坐标解码与校准、合包和拆包、连接参数、计时、CSV 快照与更新异常分类。警告涉及输入框标签与自动填充、悬浮窗无障碍点击、数字格式、依赖版本、备份配置和重复绘制。
 
-APK 签名验证通过，与 1.4.0 相同；证书 SHA-256 为 `719026cd16a38990106bac1ee39fcf590a010771053368d5efbe100b634ed69c`。本轮 ADB 设备仅显示 `offline`，未进行真机验收；**USB、BLE、交互悬浮窗及 OTA 的实际设备行为仍需验证**。以往版本的构建结果保留在 [更新记录](CHANGELOG.md) 中。
-
-另外完成源码静态检查：12 个 XML 格式、Java 资源引用、Activity 控件 ID、Manifest 组件对应文件、括号配对与差异空白检查通过。这些检查不能代替真机验证。
+APK 签名验证通过，签名证书与 1.5.0 相同。证书 SHA-256 为 `719026cd16a38990106bac1ee39fcf590a010771053368d5efbe100b634ed69c`。本次构建尚未进行真机验收。以往版本的构建结果保留在[更新记录](CHANGELOG.md)中。
 
 建议真机检查：USB 拔出/拒绝授权/接口占用/释放恢复；BLE Notify/Indicate/多特征/权限撤销；通道就绪自动开窗；快速开始/暂停/继续；导出快照与大于 64 字节的完整 CSV；导出目录失效；底部三页来回切换；悬浮权限取消、后台计时、锁屏、通知关闭、横竖屏拖动与展开；三种主题；OTA 无更新/下载中断/摘要错误/异签名/安装权限拒绝/同签名覆盖安装。
 
